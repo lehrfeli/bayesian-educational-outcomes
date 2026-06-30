@@ -1,0 +1,325 @@
+---
+title: "Bayesian Approaches to Understanding Educational Outcomes"
+author: "Miriam Feliciano"
+date: "2024-04-20"
+output: pdf_document
+header-includes:
+  - \usepackage{pdflscape}
+latex_engine: pdflatex
+
+---
+
+
+# Introduction
+
+In the realm of social science, the analysis of factors influencing academic performance, such as exam scores, is pivotal for developing effective educational strategies and interventions. The complexity and variability inherent in educational data, influenced by a myriad of socio-economic, psychological, and demographic factors, require sophisticated analytical approaches to untangle. Bayesian methods, with their probabilistic foundations and flexibility in handling various types of data and uncertainties, provide a powerful toolkit for such analyses. These methods not only allow for the incorporation of prior knowledge and beliefs into the models, enhancing interpretability and robustness but also facilitate a deeper exploration into the probable causes and effects surrounding academic performance.
+
+This paper will explore Bayesian methods, focusing particularly on regression modeling and Bayesian analysis for mean test scores. By applying Bayesian regression models, we can assess the influence of specific predictors on exam scores while accounting for the uncertainty in estimates, which is often overlooked in traditional frequentist approaches. Through this exploration, the aim is to highlight how Bayesian techniques can provide insightful, data-driven answers to critical educational questions, thereby supporting targeted and effective educational policies and practices.
+
+# About the Data
+
+This dataset comprises a comprehensive collection of public school student performance metrics, collected to investigate the various factors that might impact academic outcomes, specifically exam scores. It includes both quantitative and categorical variables, such as MathScore, ReadingScore, and WritingScore, along with demographic and educational context variables such as Gender, EthnicGroup, ParentEduc (parental education level), LunchType (indicating socio-economic status), and TestPrep (engagement in test preparation courses). Additional variables might include WklyStudyHours (weekly study hours), which provides insights into student study habits, and PracticeSport, indicating extracurricular activity involvement. Each record in the dataset corresponds to an individual student, making it a rich resource for applying Bayesian regression models to understand and predict academic performance influences.
+
+
+# Visualizing the Data
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(umap)
+library(naniar)
+library(readxl)
+library(caret)
+library(brms)
+library(nnet)
+library(randomForest)
+library(rstanarm)
+library(rjags)
+library(coda)
+library(BayesFactor)
+library(knitr)
+library(kableExtra)
+
+
+file.source <- "C:\\Users\\alife\\OneDrive\\Documents\\GA Tech Courses\\ISYE6420 (Bayesian Statistics)\\exam_dataset.csv"
+
+exam.data <- read.csv(file.source)
+exam.data <- exam.data[,-1]
+exam.data <- exam.data %>%
+  mutate(across(c(-NrSiblings, -MathScore, -ReadingScore, -WritingScore), ~na_if(., "")))
+
+
+```
+
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+# Reshape data from wide to long format
+long_data <- exam.data %>%
+  pivot_longer(cols = c(MathScore, ReadingScore, WritingScore),
+               names_to = "Subject",
+               values_to = "Score")
+
+# Plotting the combined distributions
+ggplot(long_data, aes(x = Score, fill = Subject)) +
+  geom_histogram(position = "identity", alpha = 0.6, bins = 30) +
+  facet_wrap(~Subject, scales = "free") +
+  ggtitle("Distribution of Math, Reading, and Writing Scores") +
+  xlab("Score") +
+  ylab("Frequency") +
+  scale_fill_brewer(palette = "Set1")
+```
+
+
+```{r echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+# Overlaid density plots for direct comparison
+ggplot(long_data, aes(x = Score, fill = Subject, color = Subject, group = Subject)) +
+  geom_density(alpha = 0.5) +
+  ggtitle("Overlaid Density of Math, Reading, and Writing Scores") +
+  xlab("Score") +
+  ylab("Density") +
+  scale_fill_brewer(palette = "Dark2") +
+  scale_color_brewer(palette = "Dark2") +
+  theme_minimal()
+
+```
+
+There doesn't appear to be any obvious differences between overall scores, but before doing an extensive analysis, I will first explore factors that may serve as obvious indicators for differences in exam scores, such as gender, study hours, and test preparation, to better understand their potential impacts and relationships with academic performance.
+
+
+```{r echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+long_data <- exam.data %>%
+  pivot_longer(cols = c(MathScore, ReadingScore, WritingScore),
+               names_to = "Subject",
+               values_to = "Score") %>%
+  mutate(Gender = as.factor(Gender)) 
+
+ggplot(long_data, aes(x = Score, color = Gender, fill = Gender)) +
+  geom_density(alpha = 0.4) +
+  facet_wrap(~Subject, scales = "free_y") +  # Faceting by subject
+  ggtitle("Density of Math, Reading, and Writing Scores by Gender") +
+  xlab("Score") +
+  ylab("Density") +
+  scale_fill_brewer(palette = "Pastel1") +
+  scale_color_brewer(palette = "Dark2") +
+  theme_minimal()
+```
+
+
+
+```{r echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+long_data <- exam.data %>%
+  pivot_longer(cols = c(MathScore, ReadingScore, WritingScore),
+               names_to = "Subject",
+               values_to = "Score") %>%
+  mutate(WklyStudyHours = as.factor(WklyStudyHours)) 
+
+long_data <- na.omit(long_data)
+ggplot(long_data, aes(x = Score, color = WklyStudyHours, fill = WklyStudyHours)) +
+  geom_density(alpha = 0.4) +
+  facet_wrap(~Subject, scales = "free_y") +  # Faceting by subject
+  ggtitle("Density of Math, Reading, and Writing Scores by Weekly Study Hours") +
+  xlab("Score") +
+  ylab("Density") +
+  scale_fill_brewer(palette = "Pastel1") +
+  scale_color_brewer(palette = "Dark2") +
+  theme_minimal()
+```
+
+```{r echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+
+long_data <- exam.data %>%
+  pivot_longer(cols = c(MathScore, ReadingScore, WritingScore),
+               names_to = "Subject",
+               values_to = "Score") %>%
+  mutate(TestPrep = as.factor(TestPrep)) 
+
+long_data <- na.omit(long_data)
+ggplot(long_data, aes(x = Score, color = TestPrep, fill = TestPrep)) +
+  geom_density(alpha = 0.4) +
+  facet_wrap(~Subject, scales = "free_y") +  # Faceting by subject
+  ggtitle("Density of Math, Reading, and Writing Scores by Test Prep") +
+  xlab("Score") +
+  ylab("Density") +
+  scale_fill_brewer(palette = "Pastel1") +
+  scale_color_brewer(palette = "Dark2") +
+  theme_minimal()
+
+```
+
+
+There appear to be some differences in exam scores by gender and test preparation, though there is no clear visual evidence of score variations across different study hours, except for a possible impact from less than 5 hours of study per week. More thorough analysis can either confirm or reject some of my initial assumptions and observations.
+
+# Visualizing Missing Data
+
+```{r echo=FALSE, warning=FALSE, message=FALSE, results='hide'}
+
+# Visualize missing data
+missing.plot <- vis_miss(exam.data)
+missing.plot
+
+
+```
+
+
+# Data Preparation
+
+Transitioning from exploratory analysis to a more focused investigation using Bayesian methods will require cleaning and preparing the dataset for comprehensive modeling. Notably, the dataset contains missing entries in several key variables, which could potentially skew the analysis and lead to biased results if not properly addressed. To handle this missing data, I will employ a few imputation techniques using predictive modeling to fill in these missing data points.
+
+The predictive models will leverage the available data in other variables to make educated guesses about the missing values based on the patterns and relationships observed in the rest of the dataset. Using other related variables to predict the missing data points, aims to maintain the inherent structure and correlations of the data, preserving its overall statistical properties.
+
+There were two types of predictive models that I used. I utilized a regression model which was tailored to the nature of the missing data, employing linear models for numeric data, multinomial or binomial models for categorical data, and tested the results against a random forest model. To optimize the accuracy of these imputation models, the dataset was first split into training and test sets, with NA values removed. Each model was then evaluated based on its predictive performance against the test set. The model that best predicted missing values in the test set was subsequently selected for the imputation process in the full dataset.
+
+Given the significant amount of missing data in the original dataset, it was not feasible to impute values for all missing points; approximately 2,200 data rows were excluded. However, after simplifying my Bayesian regression models, I was able to incorporate this previously omitted data to test and validate the simplified models.
+
+
+# Bayesian Regression Models
+
+Once the missing data has been imputed using the most effective model identified, I proceeded with Bayesian regression analyses for Math, Reading, and Writing scores separately. This approach allowed me to isolate and identify significant predictors for each academic domain. By focusing on each subject individually, I'm able to refine and simplify the models in hopes of enhancing accuracy of predictions.
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+
+library(knitr)
+library(dplyr)
+
+# Create the data frame
+significant_factors <- data.frame(
+  Model = c("Math Model", "Reading Model", "Writing Model"),
+  Gender = c("✓", "✓", "✓"),
+  `Parent Education` = c("✓", "✓", "✓"),
+  `Lunch Type` = c("✓", "✓", "✓"),
+  `Test Prep` = c("✓", "✓", "✓"),
+  `Practice Sport` = c("✓", "✓", "✓"),
+  `Study Hours` = c("✓", "✓", NA),
+  `Math Score` = c(NA, "✓", "✓"),
+  `Reading Score` = c("✓", NA, NA),
+  `Writing Score` = c("✓", "✓", NA)
+)
+
+# Replace "✓" with "\textbf{X}" (or any LaTeX compatible symbol), and NA with empty strings for a cleaner look
+significant_factors <- significant_factors %>%
+  mutate(across(everything(), ~ifelse(is.na(.), "", ifelse(. == "✓", "\\textbf{X}", .))))
+
+# Now use kable to create the table with format set to "latex"
+kable_output <- kable(significant_factors, format = "latex", 
+                      caption = "Significant Variables per Model",
+                      col.names = c("Model", "Gender", "Parent Education", "Lunch Type", "Test Prep", "Practice Sport", "Study Hours", "Math Score", "Reading Score", "Writing Score"), 
+                      align = c('l', rep('c', 9)), escape = FALSE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed")) %>%
+  landscape()
+
+# Print the table
+kable_output
+
+
+```
+
+
+
+
+I simplified each model to include only those variables identified as significant based on the 95% credible interval of the coefficients. If the intervals contained 0, I deemed them as having an insignificant relationship with the response variable. The simplified models were then re-trained using a separate dataset (the roughly 2200 rows of data which was excluded due to NA values), which contained only the significant variables. The performance of these models were then evaluated against a test set.
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+results <- data.frame(
+  `Simplified Model` = c("Math", "Reading", "Writing"),
+  `Mean Sq Error` = c(39.03, 17.23, 11.97),
+  `Root MSE` = c(6.25, 4.15, 3.46),
+  `Mean Abs. Error` = c(5, 3.42, 2.8),
+  `Correlation` = c(0.91, 0.96, 0.98)
+)
+
+# Generate the table using kable and kableExtra
+kable(results, "latex", booktabs = TRUE, caption = "Performance Metrics for Simplified Models") %>%
+  kable_styling(latex_options = c("striped", "hold_position"))
+```
+
+
+![Math Score Actual vs. Predicted]("C:\\Users\\alife\\OneDrive\\Documents\\GA Tech Courses\ISYE6420 (Bayesian Statistics)\\math_plot.png")
+
+
+
+![Reading Score Actual vs. Predicted]("C:\\Users\\alife\\OneDrive\\Documents\\GA Tech Courses\ISYE6420 (Bayesian Statistics)\\reading_plot.png")
+
+
+
+![Writing Score Actual vs. Predicted]("C:\\Users\\alife\\OneDrive\\Documents\\GA Tech Courses\ISYE6420 (Bayesian Statistics)\\writing_plot.png")
+
+
+
+The plots and performance metrics indicate that the simplified Writing model outperformed the others, demonstrating the highest level of predictive accuracy. Additionally, this model had the fewest variables, making it the most streamlined and simplest among the three models analyzed. The analysis of the test dataset reveals that all the models performed exceptionally well. When considering the absolute error, the models' accuracy was notably high, with predictions deviating from the actual values by a margin of only 2.8 to 5 points.
+
+
+
+# Bayesian Analysis on Mean Test Scores
+
+Having conducted Bayesian regression and identifying significant predictors, I now want to analyze the mean test scores for Math, Reading, and Writing. I'll be using a vague uniform prior ranging from 0 to 100. Given the substantial volume of data, I anticipate that the dataset will significantly influence the posterior distribution, overshadowing the effect of the non-informative prior. I will also examine the variables identified as significant in the regression analysis for each model and generate 95% credible intervals for their respective means (specifically Gender and Test Prep).
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+math_model <- data.frame(
+  Model = c("Full", "Female", "Male", "No Test Prep", "Test Prep"), # Give a name to the first column
+  `Lower Bound` = c(66.39, 66.84, 68.84, 64.72, 65.26),
+  `Upper Bound` = c(66.72, 64.32, 69.13, 65.16, 69.85),
+  `Lower Bound` = c(0.0041, 0.0042, 0.0043, 0.0042, 0.0042),
+  `Upper Bound` = c(0.0043, 0.0044, 0.0045, 0.0044, 0.0045)
+)
+
+# Generate the table using kable and style it with kableExtra
+kable(math_model, "latex", booktabs = TRUE, align = 'c', 
+      col.names = c("Math Model", "Lower Bound Mean", "Upper Bound Mean", "Lower Bound Tau", "Upper Bound Tau")) %>%
+  kable_styling(latex_options = c("striped", "hold_position")) %>%
+  add_header_above(c(" " = 1, "Mean" = 2, "Tau" = 2), escape = FALSE) %>%
+  row_spec(0, bold = TRUE, italic = TRUE)
+```
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+read_model <- data.frame(
+  Model = c("Full", "Female", "Male", "No Test Prep", "Test Prep"), # Give a name to the first column
+  `Lower Bound` = c(69.21,72.62,65.63,66.84,73.46),
+  `Upper Bound` = c(69.54,	73.07,	66.09,	67.26,	74.02),
+  `Lower Bound` = c(0.0045,	0.0048,	0.0047,	0.0046,	0.0048),
+  `Upper Bound` = c(0.0047,	0.005,	0.0049,	0.0048,	0.0051)
+)
+
+# Generate the table using kable and style it with kableExtra
+kable(read_model, "latex", booktabs = TRUE, align = 'c', 
+      col.names = c("Reading Model", "Lower Bound Mean", "Upper Bound Mean", "Lower Bound Tau", "Upper Bound Tau")) %>%
+  kable_styling(latex_options = c("striped", "hold_position")) %>%
+  add_header_above(c(" " = 1, "Mean" = 2, "Tau" = 2), escape = FALSE) %>%
+  row_spec(0, bold = TRUE, italic = TRUE)
+```
+
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+write_model <- data.frame(
+  Model = c("Full", "Female", "Male", "No Test Prep", "Test Prep"), # Give a name to the first column
+  `Lower Bound` = c(68.25,	72.64,	63.69,	64.88,	74.41),
+  `Upper Bound` = c(68.59,	73.09,	64.16,	65.3,	74.98),
+  `Lower Bound` = c(0.0041,	0.0045,	0.0044,	0.0044,	0.0047),
+  `Upper Bound` = c(0.0043,	0.0048,	0.0046,	0.0046,	0.0049)
+)
+
+# Generate the table using kable and style it with kableExtra
+kable(write_model, "latex", booktabs = TRUE, align = 'c', 
+      col.names = c("Writing Model", "Lower Bound Mean", "Upper Bound Mean", "Lower Bound Tau", "Upper Bound Tau")) %>%
+  kable_styling(latex_options = c("striped", "hold_position")) %>%
+  add_header_above(c(" " = 1, "Mean" = 2, "Tau" = 2), escape = FALSE) %>%
+  row_spec(0, bold = TRUE, italic = TRUE)
+```
+
+
+
+
+Based on the provided 95% credible intervals, we observe a discernible gender disparity in math test scores, with females scoring lower on average compared to their male counterparts. Hypothesis testing confirms that this difference is statistically significant, indicating a consistent pattern rather than a random occurrence. In the context of test preparation, students who engaged in test prep exhibited improved math scores. However, the degree of significance in these improvements did not match the substantial effects observed in reading and writing scores.
+
+Further analysis in reading and writing reveals that male students scored lower than female students, a trend that aligns with the math scores' gender disparity. Hypothesis testing for reading and writing validates these observations as statistically significant. These results show the importance of considering gender and test preparation as influential factors in academic performance, as they contribute meaningfully to the variation in test scores across subjects.
+
+
+
+# Conclusion
+
+In conclusion, the comprehensive Bayesian analysis yielded insightful revelations into the predictors of academic success across Math, Reading, and Writing assessments. The process involved identifying significant predictors, refining the models for accuracy, and drawing credible intervals to estimate the true effects. Notably, gender emerged as a significant factor, with females showing lower Math scores compared to males, and similarly, males exhibiting lower performance in Reading and Writing. These differences were substantiated by statistical tests confirming their significance. Furthermore, engagement in test preparation activities was associated with higher Reading and Writing scores, albeit with less pronounced significance observed in Math scores. Other factors that seem to show significance based on the regression models were Weekly Study Hours, and if the student practiced sports. The mean test scores for each of these variables were not analysed, but proved to be significant predictors based on the accuracy of the regression models. If I were to do this in a real-world environment, I would do a similar Bayesian analysis on all the significant variables identified in the regression models. 
+
+The data-driven clarity provided by the Bayesian approach highlights the nuanced dynamics of educational outcomes and affirms the value of such analyses in tailoring educational interventions where possible.
